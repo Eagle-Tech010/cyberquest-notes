@@ -120,7 +120,7 @@ function toggleFocus() {
 
 // ---------- notes ----------
 let filter = { q: '', track: 'all' };
-let saveTimer, pending = null;
+let saveTimer, pending = false;
 const mode = () => db.getKV('mode', innerWidth > 1100 ? 'split' : 'write');
 
 function noteItem(n, current) {
@@ -137,20 +137,22 @@ function listHTML(current) {
   return found.map((n) => noteItem(n, current)).join('') || '<p class="muted">Nothing here yet.</p>';
 }
 
+// Notes are written on every change. Only the activity count waits for a pause in typing.
 function flushSave() {
   clearTimeout(saveTimer);
   if (!pending) return;
-  const n = pending;
-  pending = null;
-  db.put('notes', n);
+  pending = false;
   db.logActivity();
 }
 function queueSave(n) {
   n.updated = Date.now();
-  db.state.notes.set(n.id, n);
-  pending = n;
+  db.put('notes', n).then((ok) => {
+    const mark = document.getElementById('saved');
+    if (mark) mark.textContent = ok ? '✓ Saved on this device' : '⚠️ Not saved';
+  });
+  pending = true;
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(flushSave, 500);
+  saveTimer = setTimeout(flushSave, 2000);
 }
 
 function newNote(key = 'blank') {
@@ -211,6 +213,7 @@ function editorHTML(n) {
   return `
     <div class="row spread" style="margin-bottom:8px">
       <a class="btn back" href="#notes">← Notes</a>
+      <span class="muted small" id="saved" role="status">✓ Saved on this device</span>
       <div class="row">
         <button class="btn" data-act="pin">${n.pinned ? '📌 Pinned' : '📍 Pin'}</button>
         <button class="btn" data-act="make-cards">🃏 Make cards</button>
@@ -601,7 +604,7 @@ const ACTIONS = {
     const n = currentNote();
     if (!confirm(`Delete "${n.title || 'Untitled'}"? This cannot be undone.`)) return;
     clearTimeout(saveTimer);
-    pending = null;
+    pending = false;
     db.remove('notes', n.id);
     if (location.hash === '#notes') route(); else location.hash = 'notes';
   },
@@ -689,6 +692,8 @@ async function start() {
   applyTheme();
   addEventListener('hashchange', () => { route(); scrollTo(0, 0); });
   addEventListener('pagehide', flushSave);
+  // Redraw when another tab changes a note, so this tab edits the newest copy.
+  db.onExternalChange((store) => { if (store === 'notes' && location.hash.startsWith('#notes')) route(); });
   document.addEventListener('visibilitychange', () => document.hidden && flushSave());
   route();
   navigator.storage?.persist?.();

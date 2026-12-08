@@ -20,10 +20,21 @@ export async function open() {
   }
 }
 
+// Other open tabs are told about each change, so an old copy there cannot overwrite a newer one.
+const channel = 'BroadcastChannel' in globalThis ? new BroadcastChannel(NAME) : null;
+export function onExternalChange(fn) {
+  if (channel) channel.onmessage = ({ data: { store, row } }) => { state[store].set(row.id, row); fn(store, row); };
+}
+
+// Resolves to true once the row is really written to disk.
 export function put(store, row) {
   state[store].set(row.id, row);
-  return wrap(db.transaction(store, 'readwrite').objectStore(store).put(row))
-    .catch((e) => { alert('Could not save: ' + e.message + '\nExport a backup from Settings.'); });
+  return new Promise((res, rej) => {
+    const tx = db.transaction(store, 'readwrite');
+    tx.objectStore(store).put(row);
+    tx.oncomplete = () => { channel?.postMessage({ store, row }); res(true); };
+    tx.onabort = tx.onerror = () => rej(tx.error);
+  }).catch((e) => { alert('Could not save: ' + (e?.message || 'storage error') + '\nExport a backup from Settings.'); return false; });
 }
 
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);

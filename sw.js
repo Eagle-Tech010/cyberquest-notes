@@ -1,13 +1,13 @@
 // Offline support. App files: network first (so updates show), cache when offline.
 // Python runtime: cache first, because the versioned files never change.
-const CACHE = 'cyberquest-v2';
+const CACHE = 'cyberquest-v3';
 const PYCACHE = 'cyberquest-python-0.27.7';
 const SHELL = ['./', 'index.html', 'styles.css', 'manifest.webmanifest',
   'js/app.js', 'js/db.js', 'js/md.js', 'js/content.js', 'js/tools.js', 'js/study.js', 'js/practice.js', 'js/pyworker.js',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'no-cache' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -28,7 +28,8 @@ async function python(url) {
 async function shell(request) {
   const cache = await caches.open(CACHE);
   try {
-    const res = await fetch(request, { signal: AbortSignal.timeout(3000) });
+    // 'no-cache' asks the server each time, so old and new app files never get mixed.
+    const res = await fetch(request.url, { cache: 'no-cache', signal: AbortSignal.timeout(3000) });
     if (res.ok) await cache.put(request, res.clone());
     return res;
   } catch (err) {
