@@ -3,6 +3,7 @@ import { render, esc } from './md.js';
 import { TRACKS, TEMPLATES, WELCOME, EXAMS, PATHS, STARTER_CARDS, CHEATS, SNIPPETS } from './content.js';
 import { CODECS, subnet, chmod, hashes, schedule } from './tools.js';
 import { LESSONS, MORE_CARDS } from './study.js';
+import { REPORT_GUIDE, SAMPLE_REPORT, checkReport, findingBlock, nextFinding } from './report.js';
 import { practice, practiceActions, weakest, start as startPractice } from './practice.js';
 
 const view = document.getElementById('view');
@@ -12,7 +13,7 @@ const LEVELS = ['○ Not started', '◐ Learning', '◑ Practising', '● Confid
 
 const NAV = [
   ['home', '🏠', 'Home'], ['notes', '📝', 'Notes'], ['cards', '🃏', 'Cards'], ['practice', '🎯', 'Practice'], ['roadmap', '🗺️', 'Roadmap'],
-  ['cheats', '📋', 'Cheats', true], ['python', '🐍', 'Python', true], ['tools', '🧰', 'Tools', true], ['settings', '⚙️', 'Settings', true],
+  ['report', '🧾', 'Reports', true], ['cheats', '📋', 'Cheats', true], ['python', '🐍', 'Python', true], ['tools', '🧰', 'Tools', true], ['settings', '⚙️', 'Settings', true],
 ];
 
 let toastTimer;
@@ -157,7 +158,7 @@ function queueSave(n) {
 
 function newNote(key = 'blank') {
   const t = TEMPLATES[key];
-  const n = { id: db.uid(), title: '', body: t.body, track: key === 'blank' && filter.track !== 'all' ? filter.track : t.track, tags: [], updated: Date.now() };
+  const n = { id: db.uid(), title: t.title || '', body: t.body, track: key === 'blank' && filter.track !== 'all' ? filter.track : t.track, tags: [], updated: Date.now() };
   db.put('notes', n);
   db.logActivity();
   location.hash = 'notes/' + n.id;
@@ -232,6 +233,11 @@ function editorHTML(n) {
       ${tools.map(([k, label]) => `<button class="btn" data-act="insert" data-k="${esc(k)}">${esc(label)}</button>`).join('')}
       <label class="btn">🖼️<input id="image" type="file" accept="image/*" hidden></label>
     </div>
+    ${n.track === 'report' ? `<div class="row" style="margin-bottom:8px">
+      <button class="btn" data-act="add-finding">➕ Add finding</button>
+      <button class="btn primary" data-act="check-report">✅ Check report</button>
+      <button class="btn" data-act="print-note">🖨️ Print / PDF</button>
+    </div><div id="check" role="status"></div>` : ''}
     <div class="panes" data-mode="${mode()}">
       <textarea id="body" placeholder="Start writing…" aria-label="Note body">${esc(n.body)}</textarea>
       <article class="md card" id="preview">${render(n.body, db.state.images)}</article>
@@ -244,7 +250,7 @@ function bindEditor(n) {
   const refresh = () => { $('#preview').innerHTML = render(n.body, db.state.images); };
   const changed = () => { queueSave(n); const l = $('#list'); if (l) l.innerHTML = listHTML(n.id); };
   $('#title').oninput = (e) => { n.title = e.target.value; changed(); };
-  $('#track').onchange = (e) => { n.track = e.target.value; changed(); };
+  $('#track').onchange = (e) => { n.track = e.target.value; changed(); route(); };
   $('#tags').oninput = (e) => { n.tags = e.target.value.split(',').map((t) => t.trim().replace(/^#/, '')).filter(Boolean); changed(); };
   body.oninput = () => { n.body = body.value; refresh(); changed(); };
   body.onkeydown = (e) => {
@@ -308,6 +314,43 @@ function makeCards(n) {
     db.put('cards', { interval: 0, ease: 2.5, due: '', ...(old?.deleted ? {} : old), id, deck: track(n.track).name, front, back, updated: Date.now() });
   }
   toast(`${pairs.length} card${pairs.length > 1 ? 's' : ''} ready to review`);
+}
+
+// ---------- pentest reports ----------
+let reportTab = 'guide';
+
+function reports() {
+  const mine = sortedNotes().filter((n) => n.track === 'report');
+  view.innerHTML = `<h1>🧾 Report writing</h1>
+    <p class="muted">Learn to turn a lab into a professional penetration test report.</p>
+    <section class="card tint" style="--c:var(--amber);margin-bottom:14px">
+      <div class="row spread"><b>Practise on your last room or machine</b><button class="btn primary" data-act="new-report">✍️ Start a practice report</button></div>
+      ${mine.length ? `<div class="list" style="margin-top:12px;max-height:220px">${mine.map((n) => noteItem(n)).join('')}</div>` : ''}
+    </section>
+    <div class="row" style="margin-bottom:12px">${[['guide', '📖 Guide'], ['sample', '🔍 Sample report']].map(([k, l]) => `<button class="btn${reportTab === k ? ' on' : ''}" data-act="report-tab" data-k="${k}">${l}</button>`).join('')}</div>
+    <article class="md card" id="doc">${render(reportTab === 'guide' ? REPORT_GUIDE : SAMPLE_REPORT)}</article>`;
+  // The checklist in the guide is for reading; tick the copy inside your own report.
+  $$('#doc input[type=checkbox]').forEach((box) => { box.disabled = true; });
+}
+
+function addFinding() {
+  const n = currentNote(), body = $('#body');
+  const number = nextFinding(n.body);
+  const at = n.body.search(/^## Remediation roadmap/m);
+  const block = findingBlock(number) + '\n';
+  n.body = body.value = at < 0 ? `${n.body.trimEnd()}\n\n${block}` : n.body.slice(0, at) + block + n.body.slice(at);
+  body.oninput();
+  toast(`F-${String(number).padStart(2, '0')} added. Add it to the findings summary too.`);
+}
+
+// Printing uses a clean copy of the note, so the app's menus are left off the page.
+function printNote() {
+  const n = currentNote();
+  document.getElementById('print')?.remove();
+  const page = Object.assign(document.createElement('article'), { id: 'print', className: 'md' });
+  page.innerHTML = `<h1>${esc(n.title || 'Untitled')}</h1>${render(n.body, db.state.images)}`;
+  document.body.append(page);
+  print();
 }
 
 // ---------- flashcards ----------
@@ -575,6 +618,17 @@ const currentNote = () => db.state.notes.get(location.hash.split('/')[1]) || sor
 
 const ACTIONS = {
   ...practiceActions,
+  'new-report': () => newNote('report'),
+  'report-tab': (el) => { reportTab = el.dataset.k; reports(); },
+  'add-finding': addFinding,
+  'print-note': printNote,
+  'check-report': () => {
+    const results = checkReport(currentNote().body);
+    const left = results.filter(([ok]) => !ok).length;
+    $('#check').innerHTML = `<div class="card" style="margin-bottom:8px"><b>${left ? `${left} thing${left > 1 ? 's' : ''} to improve` : '🎉 Structure looks complete'}</b>
+      ${results.map(([ok, text]) => `<div class="small">${ok ? '✅' : '❌'} ${esc(text)}</div>`).join('')}
+      <div class="muted small">This checks structure only. Read it through for accuracy yourself.</div></div>`;
+  },
   'drill-weak': (el) => { startPractice('domain', +el.dataset.d); location.hash = 'practice'; },
   'open-lesson': (el) => { pyTab = 'lessons'; lessonId = el.dataset.id; pyOutput = 'Press Run.'; location.hash = 'python'; },
   'py-tab': (el) => showPython(el.dataset.k),
@@ -663,10 +717,11 @@ view.addEventListener('click', (e) => {
 });
 
 // ---------- router ----------
-const VIEWS = { home, notes, cards, practice: () => practice(view), roadmap, cheats, python, tools, settings };
+const VIEWS = { home, notes, cards, practice: () => practice(view), report: reports, roadmap, cheats, python, tools, settings };
 
 function route() {
   flushSave();
+  document.getElementById('print')?.remove();
   const [name, id] = location.hash.slice(1).split('/');
   if (name === 'link' && id) {
     try { return openLink(decodeURIComponent(id)); } catch { /* malformed link: fall through to Home */ }
@@ -675,7 +730,7 @@ function route() {
   const nav = document.getElementById('nav');
   nav.innerHTML = '<div class="brand">⚡ <span class="grad">CyberQuest</span></div>' +
     NAV.map(([k, i, l, extra]) => `<a href="#${k}" class="${k === key ? 'on' : ''}${extra ? ' extra' : ''}"><span class="ico">${i}</span>${l}</a>`).join('') +
-    `<a href="#settings" class="mobile-only${['cheats', 'python', 'tools', 'settings'].includes(key) ? ' on' : ''}"><span class="ico">☰</span>More</a>`;
+    `<a href="#settings" class="mobile-only${['report', 'cheats', 'python', 'tools', 'settings'].includes(key) ? ' on' : ''}"><span class="ico">☰</span>More</a>`;
   VIEWS[key](id);
 }
 

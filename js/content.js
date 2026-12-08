@@ -1,8 +1,11 @@
+import { REPORT_TEMPLATE } from './report.js';
+
 export const TRACKS = {
   secplus: { name: 'Security+', icon: '🛡️', color: 'var(--pink)' },
   thm: { name: 'TryHackMe', icon: '🧗', color: 'var(--coral)' },
   htb: { name: 'Hack The Box', icon: '📦', color: 'var(--lime)' },
   python: { name: 'Python', icon: '🐍', color: 'var(--cyan)' },
+  report: { name: 'Reports', icon: '🧾', color: 'var(--amber)' },
   general: { name: 'General', icon: '✨', color: 'var(--violet)' },
 };
 
@@ -82,6 +85,7 @@ print(greet("hacker"))
 - [ ] Rewrite the example from memory
 - [ ] Use it in a small security script
 ` },
+  report: { name: '🧾 Pentest report', track: 'report', title: 'Practice pentest report', body: REPORT_TEMPLATE },
   command: { name: '⌨️ Command / tool', track: 'general', body: `## What it does
 
 
