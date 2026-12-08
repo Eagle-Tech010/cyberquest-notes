@@ -75,6 +75,7 @@ label.field { display: block; font-weight: 600; font-size: .85rem; margin-bottom
 .chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 16px; }
 button.chip { cursor: pointer; padding: 5px 12px; font-size: .85rem; }
 button.chip.on { background: var(--c, var(--violet)); color: #120a28; }
+button.chip.done::after { content: " ✓"; }
 .bar { height: 10px; background: var(--panel2); border-radius: 99px; overflow: hidden; margin: 8px 0; }
 .bar i { display: block; height: 100%; background: var(--c, var(--violet)); border-radius: 99px; transition: width .3s; }
 
@@ -146,7 +147,7 @@ details.dom summary { cursor: pointer; font-weight: 800; }
 @media (max-width: 800px) {
   #nav { top: auto; right: 0; width: auto; flex-direction: row; justify-content: space-around; padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); border-right: 0; border-top: 1px solid var(--line); overflow: visible; }
   #nav .brand, #nav a.extra { display: none; }
-  #nav a { flex-direction: column; gap: 0; font-size: .68rem; padding: 4px 6px; flex: 1; }
+  #nav a { flex-direction: column; gap: 0; font-size: .66rem; padding: 4px 2px; flex: 1; min-width: 0; }
   #view { margin-left: 0; padding: calc(16px + env(safe-area-inset-top)) 14px calc(100px + env(safe-area-inset-bottom)); }
   h1 { font-size: 1.6rem; }
   .notes { grid-template-columns: minmax(0, 1fr); }

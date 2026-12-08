@@ -2,6 +2,8 @@ import * as db from './db.js';
 import { render, esc } from './md.js';
 import { TRACKS, TEMPLATES, WELCOME, EXAMS, PATHS, STARTER_CARDS, CHEATS, SNIPPETS } from './content.js';
 import { CODECS, subnet, chmod, hashes, schedule } from './tools.js';
+import { LESSONS, MORE_CARDS } from './study.js';
+import { practice, practiceActions, weakest, start as startPractice } from './practice.js';
 
 const view = document.getElementById('view');
 const $ = (sel) => view.querySelector(sel);
@@ -9,7 +11,7 @@ const $$ = (sel) => [...view.querySelectorAll(sel)];
 const LEVELS = ['○ Not started', '◐ Learning', '◑ Practising', '● Confident'];
 
 const NAV = [
-  ['home', '🏠', 'Home'], ['notes', '📝', 'Notes'], ['cards', '🃏', 'Cards'], ['roadmap', '🗺️', 'Roadmap'],
+  ['home', '🏠', 'Home'], ['notes', '📝', 'Notes'], ['cards', '🃏', 'Cards'], ['practice', '🎯', 'Practice'], ['roadmap', '🗺️', 'Roadmap'],
   ['cheats', '📋', 'Cheats', true], ['python', '🐍', 'Python', true], ['tools', '🧰', 'Tools', true], ['settings', '⚙️', 'Settings', true],
 ];
 
@@ -41,6 +43,26 @@ const pctOf = (ids) => ids.length ? Math.round(100 * ids.reduce((s, id) => s + l
 const pathIds = (k) => PATHS[k].map((_, i) => `${k}.${i}`);
 
 // ---------- home ----------
+const daysSince = (date) => Math.round((new Date(db.today()) - new Date(date)) / 86400000);
+function backupDue() {
+  const last = db.getKV('lastExport', null);
+  if (last) return daysSince(last) >= 7 ? `Your last backup was ${daysSince(last)} days ago.` : '';
+  const hasWork = db.live('notes').some((n) => n.id !== 'welcome') || db.live('cards').some((c) => !c.id.startsWith('seed-'));
+  return hasWork ? 'You have never backed up your notes.' : '';
+}
+const nextLesson = () => LESSONS.find((l) => !db.getKV('lesson:' + l.id, false));
+
+function coachHTML() {
+  const weak = weakest(), due = dueCards().length, lesson = nextLesson(), warn = backupDue();
+  const row = (text, button) => `<div class="obj"><span>${text}</span>${button}</div>`;
+  return `${warn ? `<section class="card tint" style="--c:var(--amber);margin-bottom:18px"><div class="row spread"><span>💾 <b>${warn}</b></span><button class="btn primary" data-act="export">Back up now</button></div></section>` : ''}
+    <section class="card tint" style="--c:var(--lime);margin-bottom:18px"><h2>🧭 Study next</h2>
+      ${due ? row(`Review ${Math.min(due, 20)} of your ${due} due cards`, '<a class="btn lvl" href="#cards">Review</a>') : ''}
+      ${weak.mastery < 1 ? row(`${esc(weak.name)}: ${weak.tried ? `${weak.right} of ${weak.total} right so far` : 'not practised yet'} (${weak.weight}% of the exam)`, `<button class="btn lvl" data-act="drill-weak" data-d="${weak.d}">Practise</button>`) : ''}
+      ${lesson ? row(`Python lesson: ${esc(lesson.title)}`, `<button class="btn lvl" data-act="open-lesson" data-id="${lesson.id}">Start</button>`) : ''}
+    </section>`;
+}
+
 function home() {
   const week = [...Array(14)].map((_, i) => db.getKV('day:' + db.today(i - 13), 0));
   const peak = Math.max(1, ...week);
@@ -49,13 +71,14 @@ function home() {
   view.innerHTML = `
     <section class="card hero">
       <h1>Level up, defender ⚡</h1>
-      <div>🔥 ${db.streak()} day streak &nbsp;·&nbsp; 🃏 ${dueCards().length} cards due &nbsp;·&nbsp; 📝 ${db.live('notes').length} notes</div>
+      <div>🔥 ${db.streak()} day streak &nbsp;·&nbsp; 🃏 ${dueCards().length} cards due &nbsp;·&nbsp; 📝 ${db.live('notes').length} ${db.live('notes').length === 1 ? 'note' : 'notes'}</div>
       <div class="row" style="margin-top:14px">
         <button class="btn" data-act="new-note">＋ New note</button>
         <a class="btn" href="#cards">Review cards</a>
         <button class="btn" data-act="focus">⏱️ <span id="timer">${timerLabel()}</span></button>
       </div>
     </section>
+    ${coachHTML()}
     <div class="grid stats">
       ${Object.entries(pct).map(([k, p]) => `
         <a class="card tint stat" href="#roadmap" style="--c:${track(k).color};text-decoration:none;color:inherit">
@@ -164,8 +187,27 @@ function notes(id) {
   if (open) bindEditor(n);
 }
 
+function backlinksHTML(n) {
+  const title = n.title.trim().toLowerCase();
+  if (!title) return '';
+  const from = sortedNotes().filter((o) => o.id !== n.id && [...o.body.matchAll(/\[\[([^\[\]\n]+)\]\]/g)].some((m) => m[1].trim().toLowerCase() === title));
+  return from.length ? `<h2 style="margin-top:16px">🔗 Linked from</h2><div class="chips">${from.map((o) => `<a class="chip" style="--c:${track(o.track).color};color:inherit" href="#notes/${esc(o.id)}">${esc(o.title || 'Untitled')}</a>`).join('')}</div>` : '';
+}
+
+// A [[Title]] link opens that note, creating it the first time.
+function openLink(title) {
+  const wanted = title.trim().toLowerCase();
+  let n = db.live('notes').find((x) => x.title.trim().toLowerCase() === wanted);
+  if (!n) {
+    n = { id: db.uid(), title: title.trim(), body: '', track: 'general', tags: [], updated: Date.now() };
+    db.put('notes', n);
+    toast('New note created');
+  }
+  location.replace('#notes/' + n.id);
+}
+
 function editorHTML(n) {
-  const tools = [['**', 'B'], ['*', 'I'], ['==', '🖍️'], ['`', '</>'], ['h', 'H2'], ['task', '☑︎'], ['code', '{ }'], ['table', '▦'], ['tip', '💡'], ['exam', '🎯']];
+  const tools = [['**', 'B'], ['*', 'I'], ['==', '🖍️'], ['`', '</>'], ['h', 'H2'], ['task', '☑︎'], ['code', '{ }'], ['table', '▦'], ['tip', '💡'], ['exam', '🎯'], ['link', '🔗']];
   return `
     <div class="row spread" style="margin-bottom:8px">
       <a class="btn back" href="#notes">← Notes</a>
@@ -190,7 +232,8 @@ function editorHTML(n) {
     <div class="panes" data-mode="${mode()}">
       <textarea id="body" placeholder="Start writing…" aria-label="Note body">${esc(n.body)}</textarea>
       <article class="md card" id="preview">${render(n.body, db.state.images)}</article>
-    </div>`;
+    </div>
+    ${backlinksHTML(n)}`;
 }
 
 function bindEditor(n) {
@@ -242,7 +285,7 @@ function insert(kind) {
   const blocks = {
     h: `\n## ${sel || 'Heading'}\n`, task: `\n- [ ] ${sel || 'To do'}\n`, code: `\n\`\`\`python\n${sel}\n\`\`\`\n`,
     table: '\n| Column | Column |\n|--------|--------|\n|        |        |\n',
-    tip: `\n> [!TIP] ${sel}\n`, exam: `\n> [!EXAM] ${sel}\n`,
+    link: `[[${sel || 'Note title'}]]`, tip: `\n> [!TIP] ${sel}\n`, exam: `\n> [!EXAM] ${sel}\n`,
   };
   body.setRangeText(blocks[kind] ?? `${kind}${sel || 'text'}${kind}`, a, b, 'end');
   body.focus();
@@ -364,6 +407,7 @@ function cheats() {
 
 // ---------- python lab ----------
 let worker, pyReady = false, running = false, pyOutput = 'Press Run.';
+let pyTab = 'lessons', lessonId = null, checking = null;
 function setOutput(str) { pyOutput = str; const o = document.getElementById('out'); if (o) o.textContent = str; }
 function setRunning(on) {
   running = on;
@@ -379,48 +423,74 @@ function stopPython(msg) {
 }
 function runPython() {
   const code = $('#code').value;
+  const lesson = pyTab === 'lessons' ? LESSONS.find((l) => l.id === lessonId) : null;
+  checking = lesson?.id ?? null;
   if (!worker) {
     worker = new Worker('js/pyworker.js');
     worker.onmessage = ({ data }) => {
       if (data.type === 'ready') { if (!pyReady) setOutput(''); pyReady = true; }
       else if (data.type === 'out') setOutput(pyOutput + data.text + '\n');
-      else if (data.type === 'done') { if (!pyOutput) setOutput('(finished with no output)'); setRunning(false); db.logActivity(); }
+      else if (data.type === 'done') {
+        if (checking) {
+          db.setKV('lesson:' + checking, true);
+          setOutput(pyOutput + '\n✅ Correct! Lesson complete.');
+          document.querySelector(`[data-act=lesson][data-id="${checking}"]`)?.classList.add('done');
+        } else if (!pyOutput) setOutput('(finished with no output)');
+        setRunning(false);
+        db.logActivity();
+      }
+      else if (data.type === 'hint') { setOutput(pyOutput + '\n🤔 Not yet: ' + data.text); setRunning(false); }
       else if (data.type === 'error') { setOutput(pyOutput + data.text); setRunning(false); }
       else if (data.type === 'load-failed') stopPython('Could not load Python. Connect to the internet once so it can download, then it works offline.');
     };
   }
   setRunning(true);
   setOutput(pyReady ? '' : 'Loading Python (first time downloads about 10 MB)…\n');
-  worker.postMessage({ code });
+  worker.postMessage({ code, check: lesson?.check });
 }
 
 function python() {
-  const code = db.getKV('code', SNIPPETS['Hello & loops']);
+  lessonId ||= (nextLesson() || LESSONS[0]).id;
+  const lesson = pyTab === 'lessons' ? LESSONS.find((l) => l.id === lessonId) : null;
+  const key = lesson ? 'lesson-code:' + lesson.id : 'code';
+  const code = db.getKV(key, lesson ? lesson.starter : SNIPPETS['Hello & loops']);
   view.innerHTML = `<h1>🐍 Python lab</h1>
     <p class="muted">Real Python running inside the app. The first run needs internet.</p>
-    <select id="snip" aria-label="Examples"><option value="">Load an example…</option>${Object.keys(SNIPPETS).map((k) => `<option>${esc(k)}</option>`).join('')}</select>
+    <div class="row">${[['lessons', '🎓 Lessons'], ['play', '🧪 Playground']].map(([k, l]) => `<button class="btn${pyTab === k ? ' on' : ''}" data-act="py-tab" data-k="${k}">${l}</button>`).join('')}</div>
+    ${lesson ? `<div class="chips">${LESSONS.map((l, i) => `<button class="chip${l.id === lesson.id ? ' on' : ''}${db.getKV('lesson:' + l.id, false) ? ' done' : ''}" style="--c:var(--cyan)" data-act="lesson" data-id="${l.id}" title="${esc(l.title)}">${i + 1}</button>`).join('')}</div>
+      <section class="card md"><h2>${esc(lesson.title)}</h2>${render(lesson.text)}<div class="callout" style="--c:var(--pink)"><strong class="ct">🎯 Your task</strong>${render(lesson.task)}</div></section>`
+    : `<select id="snip" aria-label="Examples" style="margin-top:10px"><option value="">Load an example…</option>${Object.keys(SNIPPETS).map((k) => `<option>${esc(k)}</option>`).join('')}</select>`}
     <textarea id="code" class="editor" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off" style="margin:10px 0" aria-label="Python code">${esc(code)}</textarea>
     <div class="row">
-      <button class="btn primary" id="run" data-act="run">▶ Run</button>
+      <button class="btn primary" id="run" data-act="run">${lesson ? '▶ Run and check' : '▶ Run'}</button>
       <button class="btn" id="stop" data-act="stop">■ Stop</button>
-      <button class="btn" data-act="code-to-note">📝 Save as note</button>
+      ${lesson ? '<button class="btn" data-act="solution">👀 Show solution</button><button class="btn" data-act="reset-lesson">↺ Start over</button>' : '<button class="btn" data-act="code-to-note">📝 Save as note</button>'}
       <span class="muted small">input() is not supported here.</span>
     </div>
     <pre class="out" id="out"></pre>`;
   setOutput(pyOutput);
   setRunning(running);
   const ed = $('#code');
-  ed.oninput = () => db.setKV('code', ed.value);
+  ed.oninput = () => db.setKV(key, ed.value);
   ed.onkeydown = (e) => {
     if (e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); ed.setRangeText('    ', ed.selectionStart, ed.selectionEnd, 'end'); ed.oninput(); }
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); if (!running) runPython(); }
   };
-  $('#snip').onchange = (e) => {
+  if (!lesson) $('#snip').onchange = (e) => {
     if (!e.target.value) return;
     const custom = ed.value.trim() && !Object.values(SNIPPETS).includes(ed.value);
     if (!custom || confirm('Replace your current code with this example?')) { ed.value = SNIPPETS[e.target.value]; ed.oninput(); }
     e.target.value = '';
   };
+}
+
+// Switching lesson or tab stops any program still running, so its result is not credited elsewhere.
+function showPython(tab, id) {
+  if (running) stopPython('');
+  pyTab = tab;
+  if (id) lessonId = id;
+  pyOutput = 'Press Run.';
+  python();
 }
 
 // ---------- tools ----------
@@ -501,6 +571,22 @@ function applyTheme() {
 const currentNote = () => db.state.notes.get(location.hash.split('/')[1]) || sortedNotes()[0];
 
 const ACTIONS = {
+  ...practiceActions,
+  'drill-weak': (el) => { startPractice('domain', +el.dataset.d); location.hash = 'practice'; },
+  'open-lesson': (el) => { pyTab = 'lessons'; lessonId = el.dataset.id; pyOutput = 'Press Run.'; location.hash = 'python'; },
+  'py-tab': (el) => showPython(el.dataset.k),
+  lesson: (el) => showPython('lessons', el.dataset.id),
+  solution: () => {
+    if (!confirm('Replace your code with the solution? Try the task first if you can.')) return;
+    const l = LESSONS.find((x) => x.id === lessonId);
+    $('#code').value = l.solution;
+    $('#code').oninput();
+  },
+  'reset-lesson': () => {
+    if (!confirm('Throw away your code for this lesson?')) return;
+    db.setKV('lesson-code:' + lessonId, LESSONS.find((x) => x.id === lessonId).starter);
+    showPython('lessons');
+  },
   copy: (el) => copy(el.parentElement.querySelector('code').textContent),
   'copy-cell': (el) => copy(el.textContent),
   'new-note': () => newNote(),
@@ -563,7 +649,7 @@ const ACTIONS = {
     $('#enc-out').textContent = out;
   },
   export: async () => {
-    if (await saveFile(`cyberquest-${db.today()}.json`, db.exportData(), 'application/json')) { await db.setKV('lastExport', db.today()); settings(); }
+    if (await saveFile(`cyberquest-${db.today()}.json`, db.exportData(), 'application/json')) { await db.setKV('lastExport', db.today()); route(); toast('Backup saved'); }
   },
   theme: () => { db.setKV('theme', document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'); applyTheme(); settings(); },
 };
@@ -574,11 +660,14 @@ view.addEventListener('click', (e) => {
 });
 
 // ---------- router ----------
-const VIEWS = { home, notes, cards, roadmap, cheats, python, tools, settings };
+const VIEWS = { home, notes, cards, practice: () => practice(view), roadmap, cheats, python, tools, settings };
 
 function route() {
   flushSave();
   const [name, id] = location.hash.slice(1).split('/');
+  if (name === 'link' && id) {
+    try { return openLink(decodeURIComponent(id)); } catch { /* malformed link: fall through to Home */ }
+  }
   const key = VIEWS[name] ? name : 'home';
   const nav = document.getElementById('nav');
   nav.innerHTML = '<div class="brand">⚡ <span class="grad">CyberQuest</span></div>' +
@@ -591,8 +680,9 @@ async function start() {
   try { await db.open(); }
   catch (e) { view.innerHTML = `<div class="card"><h2>Storage is unavailable</h2><p>${esc(e.message)}</p><p>Private browsing can block it.</p></div>`; return; }
   // First launch: seed with updated=0 so imported copies from another device always win.
+  // Starter cards are added whenever missing, so app updates can bring new ones. Deleted cards stay deleted.
+  for (const c of [...STARTER_CARDS, ...MORE_CARDS]) if (!db.state.cards.has(c.id)) await db.put('cards', c);
   if (!db.state.kv.has('seeded')) {
-    for (const c of STARTER_CARDS) if (!db.state.cards.has(c.id)) await db.put('cards', c);
     await db.put('notes', { id: 'welcome', title: '👋 Start here', body: WELCOME, track: 'general', tags: ['welcome'], pinned: true, updated: 0 });
     await db.put('kv', { id: 'seeded', value: true, updated: 0 });
   }

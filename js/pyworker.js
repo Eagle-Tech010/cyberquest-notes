@@ -18,6 +18,14 @@ onmessage = async ({ data }) => {
   const globals = py.toPy({ __name__: '__main__' });
   try {
     await py.runPythonAsync(data.code, { globals });
+    if (data.check) {
+      try { await py.runPythonAsync(data.check, { globals }); }
+      catch (e) {
+        // The last line of the traceback holds the assert message or the error.
+        postMessage({ type: 'hint', text: e.message.trim().split('\n').pop().replace(/^AssertionError:? ?/, '') });
+        return;
+      }
+    }
     postMessage({ type: 'done' });
   } catch (e) {
     postMessage({ type: 'error', text: e.message });

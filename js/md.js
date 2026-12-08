@@ -35,6 +35,7 @@ function inline(text, images) {
       return keep(/^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(data || '')
         ? `<img src="${data}" alt="${esc(alt)}">` : `<em>[missing image]</em>`);
     })
+    .replace(/\[\[([^\[\]\n]+)\]\]/g, (_, title) => keep(`<a href="#link/${encodeURIComponent(title.trim().toWellFormed?.() ?? title.trim())}">🔗 ${esc(title)}</a>`))
     .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+|#[\w/-]*)\)/g, (_, label, url) =>
       keep(`<a href="${esc(url)}"${url[0] === '#' ? '' : ' target="_blank" rel="noopener noreferrer"'}>${esc(label)}</a>`));
   s = esc(s)

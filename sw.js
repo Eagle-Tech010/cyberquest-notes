@@ -1,9 +1,9 @@
 // Offline support. App files: network first (so updates show), cache when offline.
 // Python runtime: cache first, because the versioned files never change.
-const CACHE = 'cyberquest-v1';
+const CACHE = 'cyberquest-v2';
 const PYCACHE = 'cyberquest-python-0.27.7';
 const SHELL = ['./', 'index.html', 'styles.css', 'manifest.webmanifest',
-  'js/app.js', 'js/db.js', 'js/md.js', 'js/content.js', 'js/tools.js', 'js/pyworker.js',
+  'js/app.js', 'js/db.js', 'js/md.js', 'js/content.js', 'js/tools.js', 'js/study.js', 'js/practice.js', 'js/pyworker.js',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
